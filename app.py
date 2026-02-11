@@ -1,19 +1,19 @@
-from io import BytesIO
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
 from urllib.parse import urlparse
 
 import pandas as pd
 import requests
 from bs4 import BeautifulSoup
-from flask import Flask, render_template, request, send_file
-
-app = Flask(__name__)
 
 REQUEST_TIMEOUT_SECONDS = 15
 MAX_TEXT_ROWS = 200
 MAX_LINK_ROWS = 500
 
 
-def _is_valid_http_url(url: str) -> bool:
+def is_valid_http_url(url: str) -> bool:
     try:
         parsed = urlparse(url)
         return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
@@ -21,15 +21,17 @@ def _is_valid_http_url(url: str) -> bool:
         return False
 
 
-def _extract_page_data(url: str) -> dict:
+def extract_page_data(url: str) -> dict:
     response = requests.get(url, timeout=REQUEST_TIMEOUT_SECONDS)
     response.raise_for_status()
 
     soup = BeautifulSoup(response.text, "html.parser")
-
     page_title = soup.title.get_text(strip=True) if soup.title else ""
 
-    tables = pd.read_html(response.text)
+    try:
+        tables = pd.read_html(response.text)
+    except ValueError:
+        tables = []
 
     text_elements = []
     for tag in soup.find_all(["h1", "h2", "h3", "p", "li"]):
@@ -39,9 +41,12 @@ def _extract_page_data(url: str) -> dict:
 
     links = []
     for anchor in soup.find_all("a", href=True):
-        link_text = anchor.get_text(" ", strip=True)
-        href = anchor.get("href", "")
-        links.append({"text": link_text, "href": href})
+        links.append(
+            {
+                "text": anchor.get_text(" ", strip=True),
+                "href": anchor.get("href", ""),
+            }
+        )
 
     return {
         "source_url": url,
@@ -53,10 +58,10 @@ def _extract_page_data(url: str) -> dict:
     }
 
 
-def _build_excel_file(data: dict) -> BytesIO:
-    output = BytesIO()
+def build_excel_file(data: dict, output_path: Path) -> None:
+    output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    with pd.ExcelWriter(output, engine="openpyxl") as writer:
+    with pd.ExcelWriter(output_path, engine="openpyxl") as writer:
         metadata_df = pd.DataFrame(
             [
                 {
@@ -79,60 +84,46 @@ def _build_excel_file(data: dict) -> BytesIO:
         if not links_df.empty:
             links_df.to_excel(writer, sheet_name="Links", index=False)
 
-        if data["tables"]:
-            for idx, table in enumerate(data["tables"], start=1):
-                sheet_name = f"Table {idx}"[:31]
-                table.to_excel(writer, sheet_name=sheet_name, index=False)
-
-    output.seek(0)
-    return output
+        for idx, table in enumerate(data["tables"], start=1):
+            table.to_excel(writer, sheet_name=f"Table {idx}"[:31], index=False)
 
 
-@app.get("/")
-def index():
-    return render_template("index.html")
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Extract public webpage content and save it to an Excel file."
+    )
+    parser.add_argument("url", help="Target website URL (must start with http:// or https://)")
+    parser.add_argument(
+        "-o",
+        "--output",
+        default="website_data.xlsx",
+        help="Output Excel path (default: website_data.xlsx)",
+    )
+    return parser.parse_args()
 
 
-@app.post("/extract")
-def extract():
-    target_url = request.form.get("url", "").strip()
-    if not _is_valid_http_url(target_url):
-        return render_template(
-            "index.html",
-            error="Please provide a valid website URL that starts with http:// or https://.",
-            submitted_url=target_url,
-        )
+def main() -> int:
+    args = parse_args()
+    url = args.url.strip()
+    output_path = Path(args.output)
+
+    if not is_valid_http_url(url):
+        print("Error: URL must start with http:// or https:// and include a valid host.")
+        return 1
 
     try:
-        page_data = _extract_page_data(target_url)
-        excel_file = _build_excel_file(page_data)
+        page_data = extract_page_data(url)
+        build_excel_file(page_data, output_path)
     except requests.RequestException as exc:
-        return render_template(
-            "index.html",
-            error=f"Could not fetch the website: {exc}",
-            submitted_url=target_url,
-        )
-    except ValueError:
-        return render_template(
-            "index.html",
-            error="No tabular data could be parsed. Try a different website.",
-            submitted_url=target_url,
-        )
+        print(f"Error fetching website: {exc}")
+        return 2
     except Exception as exc:  # noqa: BLE001
-        return render_template(
-            "index.html",
-            error=f"Unexpected error: {exc}",
-            submitted_url=target_url,
-        )
+        print(f"Unexpected error: {exc}")
+        return 3
 
-    download_name = "website_data.xlsx"
-    return send_file(
-        excel_file,
-        as_attachment=True,
-        download_name=download_name,
-        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    )
+    print(f"Done. Excel saved to: {output_path.resolve()}")
+    return 0
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=8000, debug=True)
+    raise SystemExit(main())
