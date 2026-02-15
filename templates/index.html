@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Website to Excel Extractor</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}" />
+  </head>
+  <body>
+    <main class="container">
+      <h1>Website to Excel Extractor</h1>
+      <p>
+        Paste a website link and download structured data (tables, text snippets, links) as an
+        Excel file.
+      </p>
+
+      <form action="/extract" method="post" class="card">
+        <label for="url">Website URL</label>
+        <input
+          type="url"
+          id="url"
+          name="url"
+          required
+          placeholder="https://example.com"
+          value="{{ submitted_url if submitted_url else '' }}"
+        />
+        <button type="submit">Extract & Download Excel</button>
+      </form>
+
+      {% if error %}
+      <p class="error">{{ error }}</p>
+      {% endif %}
+
+      <section class="notes">
+        <h2>Notes</h2>
+        <ul>
+          <li>Only publicly available pages can be fetched.</li>
+          <li>Large websites may take longer to process.</li>
+          <li>Respect website terms of use and robots policies.</li>
+        </ul>
+      </section>
+    </main>
+  </body>
+</html>
